@@ -28,7 +28,7 @@ import time
 import inspect
 import logging
 import signalling
-from importlib.machinery import SourceFileLoader
+import importlib.util
 
 
 # ------------------------------------------------------------------------------
@@ -309,14 +309,29 @@ class Factory(object):
         # -- us from creating any clashes
         module_name = filename + str(uuid.uuid4())
 
-        # -- The mechanism to load module files directly is specifically
-        # -- different between python2 and python3, so we need to deal
-        # -- with both cases.
+        # -- load_module was removed in python 3.12, so we build the
+        # -- module from a spec and execute it ourselves
         try:
-            return SourceFileLoader(
+            spec = importlib.util.spec_from_file_location(
                 module_name,
                 filepath,
-            ).load_module()
+            )
+            module = importlib.util.module_from_spec(spec)
+
+            # -- load_module registered the module in sys.modules, and code
+            # -- such as dataclasses looks a class's module up there, so we
+            # -- register it before executing it
+            sys.modules[module_name] = module
+
+            # -- If executing fails we do not leave a half-built module behind
+            try:
+                spec.loader.exec_module(module)
+
+            except BaseException:
+                sys.modules.pop(module_name, None)
+                raise
+
+            return module
 
         except BaseException:
             self._log(
